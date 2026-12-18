@@ -1,69 +1,129 @@
-name: Build CL MUSIC Player APK
+import 'package:audio_service/audio_service.dart';
+import 'package:audioplayers/audioplayers.dart' as ap;
+import 'package:flutter/material.dart';
 
-on:
-  workflow_dispatch:
-  push:
-    branches: [main]
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
 
-jobs:
-  build:
-    runs-on: ubuntu-latest
+  final audioHandler = await AudioService.init(
+    builder: () => MusicHandler(),
+    config: const AudioServiceConfig(
+      androidNotificationChannelId: 'com.clmusic.player.channel.audio',
+      androidNotificationChannelName: 'CL MUSIC Player',
+      androidNotificationOngoing: true,
+      androidStopForegroundOnPause: true,
+    ),
+  );
 
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+  runApp(CLMusicApp(audioHandler: audioHandler));
+}
 
-      - name: Setup Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
+class MusicHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
+  final ap.AudioPlayer _player = ap.AudioPlayer();
 
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.24.5'
-          channel: stable
-          cache: true
+  MusicHandler() {
+    _player.onPlayerStateChanged.listen((state) {
+      final playing = state == ap.PlayerState.playing;
+      playbackState.add(
+        playbackState.value.copyWith(
+          controls: [
+            MediaControl.skipToPrevious,
+            playing ? MediaControl.pause : MediaControl.play,
+            MediaControl.skipToNext,
+            MediaControl.stop,
+          ],
+          androidCompactActionIndices: const [0, 1, 2],
+          processingState: AudioProcessingState.ready,
+          playing: playing,
+        ),
+      );
+    });
+  }
 
-      - name: Extract and locate project
-        run: |
-          mkdir -p source
-          unzip -o cl_music_player_project.zip -d source
-          if [ -f source/pubspec.yaml ]; then
-            echo "APP_DIR=source" >> $GITHUB_ENV
-          elif [ -f source/cl_music_player/pubspec.yaml ]; then
-            echo "APP_DIR=source/cl_music_player" >> $GITHUB_ENV
-          else
-            FOUND_DIR=$(find source -maxdepth 3 -name "pubspec.yaml" -exec dirname {} \; | head -n 1)
-            echo "APP_DIR=${FOUND_DIR}" >> $GITHUB_ENV
-          fi
+  @override
+  Future<void> play() async {
+    await _player.resume();
+  }
 
-      - name: Ensure Android platform exists
-        run: |
-          if [ ! -d "$APP_DIR/android" ]; then
-            flutter create --platforms=android "$APP_DIR"
-          fi
+  @override
+  Future<void> pause() async {
+    await _player.pause();
+  }
 
-      - name: Patch main.dart and compileSdk
-        run: |
-          cp main.dart "$APP_DIR/lib/main.dart"
-          GRADLE_FILE="$APP_DIR/android/app/build.gradle"
-          if [ -f "$GRADLE_FILE" ]; then
-            sed -i 's/compileSdk[[:space:]]*=[[:space:]]*[0-9]\+/compileSdk = 35/g' "$GRADLE_FILE"
-            sed -i 's/compileSdkVersion[[:space:]]*[0-9]\+/compileSdkVersion 35/g' "$GRADLE_FILE"
-          fi
+  @override
+  Future<void> stop() async {
+    await _player.stop();
+    playbackState.add(
+      playbackState.value.copyWith(
+        processingState: AudioProcessingState.idle,
+        playing: false,
+      ),
+    );
+  }
 
-      - name: Get Packages
-        run: flutter pub get
-        working-directory: ${{ env.APP_DIR }}
+  @override
+  Future<void> seek(Duration position) async {
+    await _player.seek(position);
+  }
 
-      - name: Build APK
-        run: flutter build apk --debug
-        working-directory: ${{ env.APP_DIR }}
+  @override
+  Future<void> playFromMediaId(
+    String mediaId, [
+    Map<String, dynamic>? extras,
+  ]) async {
+    final item = MediaItem(
+      id: mediaId,
+      title: extras?['title'] as String? ?? 'CL MUSIC Track',
+      artist: extras?['artist'] as String? ?? 'Offline Audio',
+    );
+    mediaItem.add(item);
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: CL-MUSIC-Player-APK
-          path: ${{ env.APP_DIR }}/build/app/outputs/flutter-apk/app-debug.apk
+    if (mediaId.startsWith('http://') || mediaId.startsWith('https://')) {
+      await _player.play(ap.UrlSource(mediaId));
+    } else {
+      await _player.play(ap.DeviceFileSource(mediaId));
+    }
+  }
+}
+
+class CLMusicApp extends StatelessWidget {
+  final AudioHandler audioHandler;
+
+  const CLMusicApp({super.key, required this.audioHandler});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'CL MUSIC Player',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData.dark(useMaterial3: true),
+      home: Scaffold(
+        appBar: AppBar(title: const Text('CL MUSIC Player')),
+        body: Center(
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              IconButton(
+                iconSize: 48,
+                icon: const Icon(Icons.play_arrow),
+                onPressed: () => audioHandler.play(),
+              ),
+              const SizedBox(width: 24),
+              IconButton(
+                iconSize: 48,
+                icon: const Icon(Icons.pause),
+                onPressed: () => audioHandler.pause(),
+              ),
+              const SizedBox(width: 24),
+              IconButton(
+                iconSize: 48,
+                icon: const Icon(Icons.stop),
+                onPressed: () => audioHandler.stop(),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
