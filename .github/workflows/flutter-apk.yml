@@ -1,0 +1,77 @@
+name: Build CL MUSIC Player APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.24.5"
+          channel: stable
+          cache: true
+
+      - name: Extract and locate project
+        run: |
+          set -e
+          mkdir -p source
+          unzip -o cl_music_player_project.zip -d source
+          if [ -f "source/pubspec.yaml" ]; then
+            APP_DIR="source"
+          elif [ -f "source/cl_music_player/pubspec.yaml" ]; then
+            APP_DIR="source/cl_music_player"
+          else
+            APP_DIR=$(find source -maxdepth 3 -name "pubspec.yaml" -exec dirname {} \; | head -n 1)
+          fi
+          test -n "$APP_DIR"
+          echo "APP_DIR=$APP_DIR" >> "$GITHUB_ENV"
+
+      - name: Ensure Android platform exists
+        run: |
+          set -e
+          if [ ! -d "$APP_DIR/android" ]; then
+            flutter create --platforms=android "$APP_DIR"
+          fi
+
+      - name: Patch main.dart and compileSdk
+        run: |
+          set -e
+          mkdir -p "$APP_DIR/lib"
+          if [ -f "main.dart" ]; then
+            cp main.dart "$APP_DIR/lib/main.dart"
+          fi
+          GRADLE_FILE="$APP_DIR/android/app/build.gradle"
+          if [ -f "$GRADLE_FILE" ]; then
+            sed -i 's/compileSdk[[:space:]]*=[[:space:]]*[0-9]\+/compileSdk = 35/g' "$GRADLE_FILE"
+            sed -i 's/compileSdkVersion[[:space:]]*[0-9]\+/compileSdkVersion 35/g' "$GRADLE_FILE"
+          fi
+
+      - name: Get Packages
+        run: flutter pub get
+        working-directory: ${{ env.APP_DIR }}
+
+      - name: Build APK
+        run: flutter build apk --debug
+        working-directory: ${{ env.APP_DIR }}
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: CL-MUSIC-Player-APK
+          path: ${{ env.APP_DIR }}/build/app/outputs/flutter-apk/app-debug.apk
