@@ -45,6 +45,15 @@ jobs:
             flutter create --platforms=android "$APP_DIR"
           fi
 
+      - name: Patch main.dart and compileSdk
+        run: |
+          cp main.dart "$APP_DIR/lib/main.dart"
+          GRADLE_FILE="$APP_DIR/android/app/build.gradle"
+          if [ -f "$GRADLE_FILE" ]; then
+            sed -i 's/compileSdk[[:space:]]*=[[:space:]]*[0-9]\+/compileSdk = 35/g' "$GRADLE_FILE"
+            sed -i 's/compileSdkVersion[[:space:]]*[0-9]\+/compileSdkVersion 35/g' "$GRADLE_FILE"
+          fi
+
       - name: Get Packages
         run: flutter pub get
         working-directory: ${{ env.APP_DIR }}
@@ -58,4 +67,3 @@ jobs:
         with:
           name: CL-MUSIC-Player-APK
           path: ${{ env.APP_DIR }}/build/app/outputs/flutter-apk/app-debug.apk
-
